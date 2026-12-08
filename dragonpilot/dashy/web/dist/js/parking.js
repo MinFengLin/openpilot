@@ -15,7 +15,6 @@ const messages = {
 const timeFormat = new Intl.DateTimeFormat('zh-TW', {
   timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false,
 });
-let refreshTimer;
 let map;
 let markers;
 let mapCity;
@@ -30,7 +29,10 @@ function updateMap(position, spaces) {
   const resetView = mapElement.hidden || mapCity !== city.value;
   mapElement.hidden = false;
   if (!map) {
-    map = L.map(mapElement, {scrollWheelZoom: false});
+    map = L.map(mapElement, {
+      scrollWheelZoom: false,
+      dragging: !window.matchMedia('(pointer: coarse)').matches,
+    });
     map.attributionControl.setPrefix(false);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -101,7 +103,6 @@ function renderSpace(space, marker) {
 
 async function refresh() {
   if (!city.value || submit.disabled) return;
-  clearTimeout(refreshTimer);
   submit.disabled = true;
   city.disabled = true;
   status.textContent = '正在查詢空位…';
@@ -122,7 +123,6 @@ async function refresh() {
   } finally {
     city.disabled = false;
     submit.disabled = false;
-    refreshTimer = setTimeout(refresh, 60000);
   }
 }
 
@@ -136,7 +136,6 @@ city.addEventListener('change', () => {
     submit.disabled = false;
     refresh();
   } else {
-    clearTimeout(refreshTimer);
     clearResults();
     status.textContent = '';
     submit.disabled = true;
