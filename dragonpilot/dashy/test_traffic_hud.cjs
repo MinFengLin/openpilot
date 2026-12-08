@@ -148,6 +148,18 @@ test('DOM clears cancelled events and restarts only when the event changes', () 
   const panel = host.children[0]; const eventLine = panel.children[1]; const text = eventLine.children[0];
   assert.equal(text.classList.contains('traffic-hud-scroll'), true);
   assert.equal(eventLine.classList.contains('traffic-hud-warning'), true);
+  Object.assign(sm.tdx, {laneDistanceM: 500, laneCollectedAt: 1,
+    laneSpeeds: [{laneId: 0, speed: '42'}]});
+  const speedLine = panel.children[0];
+  const lanePanel = panel.children[4];
+  for (const alertSize of ['small', 'mid', 'full']) {
+    sm.selfdriveState.alertSize = alertSize;
+    tick();
+    assert.equal(panel.hidden, false);
+    assert.equal(speedLine.hidden, false);
+    assert.equal(lanePanel.hidden, false);
+    assert.equal(lanePanel.children[1].children[0].children[0].textContent, '42');
+  }
   const initialReflows = text.reflows;
   tick(); assert.equal(text.reflows, initialReflows);
   sm.tdx.events = [{ description: '施工，請注意', isCurrentSection: true }];

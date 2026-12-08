@@ -165,10 +165,8 @@
 
   function update() {
     const page = document.getElementById('hud-page');
-    const alertSize = window.sm?.selfdriveState?.alertSize;
-    const alertVisible = Boolean(alertSize && alertSize !== 'none');
     const now = Date.now();
-    const display = !alertVisible && !document.hidden && page && page.getClientRects().length
+    const display = !document.hidden && page && page.getClientRects().length
       && getComputedStyle(page).visibility !== 'hidden' ? getDisplay(window.sm, now) : null;
     panel.hidden = !display;
     dropLine.textContent = display?.speedDrop || '';
