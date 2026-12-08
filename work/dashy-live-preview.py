@@ -1,7 +1,7 @@
 """Loopback preview of the production Dashy assets with fixture telemetry."""
 import asyncio
 from base64 import b64encode
-from datetime import datetime, timezone
+from os import environ
 from pathlib import Path
 import time
 
@@ -48,62 +48,12 @@ SCENARIOS = {
 }
 EXTRA_SCENARIOS = {'no-traffic', 'no-lead', 'alert', 'speed-drop', 'combined-warning', 'long-event', 'lane-cache'}
 
-# TDX 車格座標與模擬空位，只供本機預覽。
+# Fixed search locations. Parking availability comes directly from TDX.
 PARKING_SCENARIOS = {
-  'Taipei': ('內湖好市多', (25.064013, 121.576236), (
-    ('52070004', 25.06502, 121.5763, 112),
-    ('52070001', 25.06505, 121.57615, 116),
-    ('5207000139', 25.06521, 121.57634, 134),
-    ('5207000137', 25.06522, 121.57664, 140),
-    ('52070009', 25.06515, 121.57721, 160),
-    ('520700010', 25.06517, 121.57726, 165),
-    ('52070288', 25.06484, 121.57768, 172),
-    ('52070283', 25.06502, 121.57755, 173),
-    ('52070281', 25.0651, 121.57749, 175),
-    ('5207028115', 25.06494, 121.5777, 180),
-    ('5207028111', 25.06472, 121.57785, 181),
-    ('5207028117', 25.06512, 121.57757, 182),
-    ('5207028107', 25.06449, 121.57802, 187),
-    ('522800087', 25.06443, 121.57842, 225),
-    ('520700011', 25.06547, 121.57786, 230),
-    ('522800085', 25.06447, 121.57851, 235),
-  )),
-  'NewTaipei': ('蘆洲線・三重國小站', (25.07028, 121.49694), (
-    ('136013', 25.06972, 121.49562, 147),
-    ('136015', 25.06996, 121.49546, 153),
-    ('138438', 25.06965, 121.4954, 170),
-    ('148603', 25.07043, 121.49508, 188),
-    ('136023', 25.0706, 121.49494, 205),
-    ('138447', 25.07071, 121.49484, 217),
-    ('136003', 25.06839, 121.4962, 223),
-    ('135998', 25.06813, 121.49627, 248),
-    ('138420', 25.06806, 121.49605, 263),
-    ('138516', 25.07115, 121.49434, 279),
-    ('135991', 25.06744, 121.49647, 319),
-    ('89898', 25.0672, 121.4977, 351),
-    ('52289', 25.0722, 121.49401, 364),
-    ('47482', 25.06695, 121.49746, 374),
-    ('24924', 25.07272, 121.49424, 384),
-    ('49428', 25.0729, 121.49413, 406),
-  )),
-  'Wugu': ('五股・紅蟳王釣蝦場', (25.0902509, 121.4452213), (
-    ('118565', 25.09014, 121.44493, 32),
-    ('118562', 25.09042, 121.44485, 42),
-    ('89506', 25.09068, 121.44502, 52),
-    ('89568', 25.091, 121.44543, 86),
-    ('89571', 25.09116, 121.44556, 107),
-    ('89574', 25.09129, 121.44566, 124),
-    ('54134', 25.08901, 121.44626, 173),
-    ('138251', 25.08918, 121.44658, 181),
-    ('138252', 25.08918, 121.44664, 186),
-    ('127773', 25.08913, 121.4438, 190),
-    ('143082', 25.08915, 121.44367, 198),
-    ('127772', 25.08902, 121.44375, 202),
-    ('57678', 25.09126, 121.44352, 205),
-    ('154239', 25.08888, 121.44369, 217),
-    ('98787', 25.09168, 121.44359, 229),
-    ('48317', 25.08917, 121.4472, 233),
-  )),
+  'Taipei': ('內湖好市多', 'Taipei', (25.064013, 121.576236)),
+  'NewTaipei': ('蘆洲線・三重國小站', 'NewTaipei', (25.07028, 121.49694)),
+  'Wugu': ('五股・紅蟳王釣蝦場', 'NewTaipei', (25.0902509, 121.4452213)),
+  'Mingdao': ('文山區・明道國小', 'Taipei', (24.9873315, 121.5627715)),
 }
 
 PREVIEW_START = time.time()
@@ -289,25 +239,26 @@ async def preview_parking(request):
   if city not in PARKING_SCENARIOS:
     return web.json_response({'status': 'invalid_city'}, status=400)
 
-  _, position, spots = PARKING_SCENARIOS[city]
-  updated = datetime.now(timezone.utc).isoformat()
-  return web.json_response({
-    'status': 'ok', 'position': position,
-    'spaces': [
-      dict(id=spot, latitude=lat, longitude=lon, distance=distance, updated=updated)
-      for spot, lat, lon, distance in spots
-    ],
-  })
+  _, tdx_city, position = PARKING_SCENARIOS[city]
+  credentials = request.app['parking_credentials']
+  if credentials:
+    result = await asyncio.to_thread(request.app['parking_client'].lookup, tdx_city, credentials, *position,
+                                     refresh_live=True)
+    if result['status'] == 'ok':
+      result['position'] = position
+    return web.json_response(result)
+  return web.json_response({'public_feed': {'city': tdx_city, 'position': position}})
 
-
-async def preview_parking_page(_request):
+async def preview_parking_page(request):
+  mode = 'TDX 會員模式' if request.app['parking_credentials'] else 'TDX 訪客模式'
   page = (ROOT / 'pages/parking.html').read_text()
   page = page.replace('所在縣市', '測試地點')
-  page = page.replace('<main>', '<main><p>本機預覽 · 模擬空位</p>', 1)
+  page = page.replace('<main>', f'<main><p>固定測試地點 · {mode} · 路邊車位回報</p>', 1)
   page = page.replace('<head>', '''<head>
+<script src="/preview/live-parking.js?v=2" defer></script>
 <script>
 if (!localStorage.getItem('dashy-parking-city')) {
-  localStorage.setItem('dashy-parking-city', 'Taipei');
+  localStorage.setItem('dashy-parking-city', 'Wugu');
 }
 </script>''', 1)
   return web.Response(text=page, content_type='text/html', headers={'Cache-Control': 'no-store'})
@@ -316,12 +267,19 @@ if (!localStorage.getItem('dashy-parking-city')) {
 if __name__ == '__main__':
   app = web.Application()
   app['state'] = {'scenario': 'combined-warning'}
+  credentials = (environ.get('DASHY_TDX_CLIENT_ID'), environ.get('DASHY_TDX_CLIENT_SECRET'))
+  app['parking_credentials'] = credentials if all(credentials) else None
+  if app['parking_credentials']:
+    from dragonpilot.dashy.parking import ParkingClient
+    app['parking_client'] = ParkingClient()
   app.router.add_get('/', index)
   app.router.add_get('/api/init', init)
   app.router.add_get('/api/settings', settings)
   app.router.add_get('/api/settings/params/dp_dev_go_off_road',
                      lambda _: web.json_response({'key': 'dp_dev_go_off_road', 'value': False}))
   app.router.add_get('/api/parking', preview_parking)
+  app.router.add_get('/preview/live-parking.js',
+                     lambda _: web.FileResponse(Path(__file__).with_name('dashy-live-parking-preview.js')))
   app.router.add_get('/pages/parking.html', preview_parking_page)
   app.router.add_get('/api/models', lambda _: web.json_response({'model_list': []}))
   app.router.add_get('/api/settings/map-update', preview_map_update)

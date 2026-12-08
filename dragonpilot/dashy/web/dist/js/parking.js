@@ -11,6 +11,9 @@ const messages = {
   no_gps: '目前沒有車機 GPS 定位，取得定位後可再查詢。',
   no_credentials: '請先在 Dashy 設定中儲存 TDX 金鑰。',
   unavailable: '目前無法取得最新車位資料，請稍後再試。',
+  tdx_rate_limited: 'TDX 暫時限制查詢（429）。訪客模式每個來源 IP 每日最多查詢 20 次。',
+  tdx_access_denied: 'TDX 拒絕這次公開查詢。請確認訪客存取權限。',
+  tdx_timeout: 'TDX 查詢逾時，請稍後再試。',
 };
 const timeFormat = new Intl.DateTimeFormat('zh-TW', {
   timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -108,14 +111,21 @@ async function refresh() {
   status.textContent = '正在查詢空位…';
   if (mapCity !== city.value) clearResults();
   try {
-    const data = await getParking('?city=' + encodeURIComponent(city.value));
+    const result = await getParking('?city=' + encodeURIComponent(city.value));
+    const data = result.public_feed ? await window.dashyParkingPreview(result.public_feed) : result;
+    const sourceTime = Number.isFinite(Date.parse(data.updated))
+      ? ' · TDX 資料時間 ' + timeFormat.format(new Date(data.updated)) : '';
     if (data.status === 'ok') {
-      status.textContent = data.spaces.length ? '由近到遠排列' : '附近目前沒有回報有空位的汽車格。';
+      const summary = data.count > data.spaces.length ? '回報 ' + data.count + ' 格，顯示最近 ' + data.spaces.length + ' 格'
+        : data.spaces.length ? '由近到遠排列' : '附近目前沒有回報有空位的汽車格。';
+      status.textContent = summary + sourceTime;
       const spotMarkers = updateMap(data.position, data.spaces);
       list.replaceChildren(...data.spaces.map((space, index) => renderSpace(space, spotMarkers[index])));
     } else {
       clearResults();
-      status.textContent = messages[data.status] || messages.unavailable;
+      status.textContent = data.status === 'stale'
+        ? 'TDX 資料已超過 10 分鐘' + sourceTime
+        : messages[data.status] || messages.unavailable;
     }
   } catch {
     clearResults();

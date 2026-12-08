@@ -58,7 +58,7 @@ class ParkingClient:
     self._live = {}
     self._retry_at = {}
 
-  def lookup(self, city, credentials, latitude, longitude):
+  def lookup(self, city, credentials, latitude, longitude, *, refresh_live=False):
     with self._lock:
       if credentials != self._credentials:
         self._credentials = credentials
@@ -72,7 +72,7 @@ class ParkingClient:
       now = time.time()
       try:
         static = self._static.get(city)
-        live = self._live.get(city)
+        live = None if refresh_live else self._live.get(city)
         if static is None or live is None or now >= min(static[0], live[0]):
           if not self._client.prepare(credentials):
             return {'status': 'unavailable'}
@@ -89,6 +89,7 @@ class ParkingClient:
         return {'status': 'unavailable'}
 
       now = time.time()
-      if not freeway_lanes.is_fresh_timestamp(live[1].get('SrcUpdateTime') or live[1]['UpdateTime'], now, LIVE_MAX_AGE_S):
-        return {'status': 'unavailable'}
-      return {'status': 'ok', 'spaces': nearby_spaces(static[1], live[1], latitude, longitude)}
+      updated = live[1].get('SrcUpdateTime') or live[1]['UpdateTime']
+      if not freeway_lanes.is_fresh_timestamp(updated, now, LIVE_MAX_AGE_S):
+        return {'status': 'stale', 'updated': updated}
+      return {'status': 'ok', 'updated': updated, 'spaces': nearby_spaces(static[1], live[1], latitude, longitude)}
