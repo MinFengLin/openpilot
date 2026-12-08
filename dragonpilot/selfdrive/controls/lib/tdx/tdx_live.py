@@ -59,6 +59,6 @@ class TdxLiveClient:
     data = response.json()
     if not isinstance(data, dict) or not isinstance(data.get(collection), list):
       raise ValueError('unexpected payload')
-    if not freeway_lanes.is_fresh_timestamp(data.get('UpdateTime'), now, max_age):
+    if max_age is not None and not freeway_lanes.is_fresh_timestamp(data.get('UpdateTime'), now, max_age):
       raise ValueError('stale payload')
     return data

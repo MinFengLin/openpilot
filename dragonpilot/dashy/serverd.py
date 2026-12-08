@@ -50,6 +50,7 @@ from openpilot.common.params import Params
 from openpilot.system.hardware import PC, HARDWARE
 from openpilot.system.ui.lib.multilang import multilang as base_multilang
 from dragonpilot.settings import SETTINGS, tr
+from dragonpilot.dashy.parking import CITIES, ParkingClient
 from dragonpilot.dashy.road_info import road_info_loop
 from dragonpilot.mapd import region_key, regions
 from dragonpilot.selfdrive.controls.lib.tdx import tdx_auth
@@ -875,7 +876,7 @@ async def _publisher_loop(app):
     # the receive. The 0-timeout update is cheap enough on the event loop;
     # the per-client send is what we actually need to be async for.
     try:
-        sm = messaging.SubMaster(['dashyState'])
+        sm = messaging.SubMaster(['dashyState', 'liveGPS'])
     except Exception as e:
         logger.warning(f"Publisher disabled (SubMaster init failed): {e}")
         return
@@ -885,6 +886,11 @@ async def _publisher_loop(app):
     while True:
         try:
             sm.update(0)
+            if sm.updated['liveGPS']:
+                gps = sm['liveGPS']
+                app['parking'].position = (
+                    gps.latitude, gps.longitude, time.monotonic()
+                ) if sm.valid['liveGPS'] and gps.gpsOK else None
             if sm.updated['dashyState']:
                 app['dashy_last_received'] = time.monotonic()
                 json_data = sm['dashyState'].json
@@ -909,6 +915,26 @@ async def _publisher_loop(app):
             # Don't let a transient error tear down the loop silently.
             logger.exception(f"Publisher loop error: {e}")
             await asyncio.sleep(0.1)
+
+
+async def parking_api(request):
+    city = request.query.get('city')
+    if city is None:
+        return web.json_response({'cities': CITIES})
+    if city not in CITIES:
+        return web.json_response({'status': 'invalid_city'}, status=400)
+
+    parking = request.app['parking']
+    position = parking.position
+    if position is None or time.monotonic() - position[2] > 5:
+        return web.json_response({'status': 'no_gps'})
+    credentials = tdx_auth.read_credentials(request.app['cache'].params)
+    if credentials is None:
+        return web.json_response({'status': 'no_credentials'})
+    result = await asyncio.to_thread(parking.lookup, city, credentials, *position[:2])
+    if result['status'] == 'ok':
+        result['position'] = position[:2]
+    return web.json_response(result)
 
 
 async def websocket_handler(request):
@@ -954,6 +980,7 @@ async def on_startup(app):
     """Initialize app-level resources."""
     app['cache'] = AppCache()
     app['ws_clients'] = set()
+    app['parking'] = ParkingClient()
     app['dashy_last_received'] = 0.0
     app['publisher_task'] = asyncio.create_task(_publisher_loop(app))
     app['road_info_task'] = asyncio.create_task(road_info_loop(app))
@@ -984,6 +1011,7 @@ def setup_aiohttp_app(host: str, port: int, debug: bool):
 
     # API routes
     app.router.add_get("/api/init", init_api)
+    app.router.add_get("/api/parking", parking_api)
     app.router.add_get("/api/files", list_files_api)
     app.router.add_get("/api/play", serve_player_api)
     app.router.add_get("/api/manifest.m3u8", serve_manifest_api)
