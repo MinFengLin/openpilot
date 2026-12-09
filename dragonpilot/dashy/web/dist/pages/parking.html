@@ -2,7 +2,7 @@
 <html lang="zh-Hant" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>附近停車格 · Dashy</title>
   <link rel="icon" href="/icons/icon-192x192.png">
   <link rel="stylesheet" href="/css/styles.css">
@@ -11,7 +11,14 @@
   <style>
     html, body { height: auto; min-height: 100%; overflow: visible; }
     body { margin: 0; background: #131619; color: #f0f4f4; font: 1rem system-ui, sans-serif; }
-    main { width: min(100% - 2rem, 36rem); margin: 2rem auto; }
+    .parking-nav {
+      position: sticky; top: 0; z-index: 1100;
+      padding-top: env(safe-area-inset-top, 0px);
+      background: #131619; border-bottom: 1px solid #364146;
+    }
+    .parking-nav a { display: inline-flex; min-height: 44px; align-items: center; }
+    .parking-nav > div, main { width: min(100% - 2rem, 36rem); margin-inline: auto; }
+    main { margin-block: 1rem 2rem; }
     h1 { margin: 1rem 0 .25rem; font-size: 2rem; font-weight: 700; }
     p, small { color: #bac6ca; }
     a { color: #8de5cc; }
@@ -25,7 +32,7 @@
     li small { display: block; margin-top: .25rem; }
     li strong { white-space: nowrap; }
     li button:disabled { cursor: default; opacity: 1; }
-    #parking-map { height: clamp(18rem, 48vh, 28rem); border-radius: .65rem; background: #343f44; }
+    #parking-map { height: clamp(18rem, 48vh, 28rem); border-radius: .65rem; background: #343f44; scroll-margin-top: calc(45px + env(safe-area-inset-top, 0px)); }
     #map-note { margin: .35rem 0; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
@@ -33,8 +40,10 @@
   <script src="/js/parking.js?v=7" defer></script>
 </head>
 <body>
+  <header class="parking-nav">
+    <div><a href="/">← 返回 Dashy</a></div>
+  </header>
   <main>
-    <a href="/">← 返回 Dashy</a>
     <h1>附近停車格</h1>
     <p>依車機 GPS 顯示 1 公里內回報有空位的路邊汽車格。點清單可在地圖上查看車格。</p>
     <form>
