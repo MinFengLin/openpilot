@@ -9,6 +9,7 @@ const mapElement = document.querySelector('#parking-map');
 const mapNote = document.querySelector('#map-note');
 const messages = {
   no_gps: '目前沒有車機 GPS 定位，取得定位後可再查詢。',
+  no_parking_city: '目前位置無法配對到有逐格空位資料的縣市，可手動選擇縣市。',
   no_credentials: '請先在 Dashy 設定中儲存 TDX 金鑰。',
   unavailable: '目前無法取得最新車位資料，請稍後再試。',
   tdx_rate_limited: 'TDX 暫時限制查詢（429）。訪客模式每個來源 IP 每日最多查詢 20 次。',
@@ -21,15 +22,16 @@ const timeFormat = new Intl.DateTimeFormat('zh-TW', {
 let map;
 let markers;
 let mapCity;
+let automaticCity = false;
 
-function updateMap(position, spaces) {
+function updateMap(position, spaces, resolvedCity) {
   const L = window.L;
   if (!L) {
     mapNote.textContent = '目前無法載入地圖，仍可查看下方空位清單。';
     return [];
   }
 
-  const resetView = mapElement.hidden || mapCity !== city.value;
+  const resetView = mapElement.hidden || mapCity !== resolvedCity;
   mapElement.hidden = false;
   if (!map) {
     map = L.map(mapElement, {
@@ -64,7 +66,7 @@ function updateMap(position, spaces) {
     map.fitBounds([position, ...spotMarkers.map(marker => marker.getLatLng())], {
       padding: [26, 26], maxZoom: 17,
     });
-    mapCity = city.value;
+    mapCity = resolvedCity;
   }
   return spotMarkers;
 }
@@ -109,23 +111,25 @@ async function refresh() {
   submit.disabled = true;
   city.disabled = true;
   status.textContent = '正在查詢空位…';
-  if (mapCity !== city.value) clearResults();
+  if (city.value !== 'auto' && mapCity !== city.value) clearResults();
   try {
     const result = await getParking('?city=' + encodeURIComponent(city.value));
-    const data = result.public_feed ? await window.dashyParkingPreview(result.public_feed) : result;
+    const cityLabel = city.value === 'auto' && result.city_name ? result.city_name + ' · ' : '';
+    const data = result.public_feed ? {...result, ...await window.dashyParkingPreview(result.public_feed)} : result;
     const sourceTime = Number.isFinite(Date.parse(data.updated))
       ? ' · TDX 資料時間 ' + timeFormat.format(new Date(data.updated)) : '';
     if (data.status === 'ok') {
       const summary = data.count > data.spaces.length ? '回報 ' + data.count + ' 格，顯示最近 ' + data.spaces.length + ' 格'
         : data.spaces.length ? '由近到遠排列' : '附近目前沒有回報有空位的汽車格。';
-      status.textContent = summary + sourceTime;
-      const spotMarkers = updateMap(data.position, data.spaces);
+      status.textContent = cityLabel + summary + sourceTime;
+      const spotMarkers = updateMap(data.position, data.spaces, data.city || city.value);
       list.replaceChildren(...data.spaces.map((space, index) => renderSpace(space, spotMarkers[index])));
     } else {
       clearResults();
-      status.textContent = data.status === 'stale'
+      const message = data.status === 'stale'
         ? 'TDX 資料已超過 10 分鐘' + sourceTime
         : messages[data.status] || messages.unavailable;
+      status.textContent = cityLabel + message;
     }
   } catch {
     clearResults();
@@ -141,7 +145,7 @@ form.addEventListener('submit', event => {
   refresh();
 });
 city.addEventListener('change', () => {
-  localStorage.setItem('dashy-parking-city', city.value);
+  if (!automaticCity) localStorage.setItem('dashy-parking-city', city.value);
   if (city.value) {
     submit.disabled = false;
     refresh();
@@ -152,11 +156,20 @@ city.addEventListener('change', () => {
   }
 });
 getParking().then(data => {
+  automaticCity = data.auto_city === true;
+  if (automaticCity) {
+    city.options[0].remove();
+    city.add(new Option('依車機 GPS 自動判定', 'auto'));
+  }
   for (const [value, label] of Object.entries(data.cities)) {
     city.add(new Option(label, value));
   }
-  const saved = localStorage.getItem('dashy-parking-city');
-  if (Object.hasOwn(data.cities, saved)) city.value = saved;
+  if (automaticCity) {
+    city.value = 'auto';
+  } else {
+    const saved = localStorage.getItem('dashy-parking-city');
+    if (Object.hasOwn(data.cities, saved)) city.value = saved;
+  }
   city.disabled = false;
   submit.disabled = !city.value;
   if (city.value) refresh();

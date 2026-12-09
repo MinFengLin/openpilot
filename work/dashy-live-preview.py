@@ -7,6 +7,9 @@ import time
 
 from aiohttp import web
 
+from dragonpilot.dashy.parking import CITIES, ParkingClient
+from dragonpilot.dashy.parking_city import city_at
+
 ROOT = Path(__file__).resolve().parents[1] / 'dragonpilot/dashy/web/dist'
 HOST = '127.0.0.1'
 PORT = 5088
@@ -235,32 +238,37 @@ async def preview_map_update(request):
 async def preview_parking(request):
   city = request.query.get('city')
   if city is None:
-    return web.json_response({'cities': {key: scenario[0] for key, scenario in PARKING_SCENARIOS.items()}})
-  if city not in PARKING_SCENARIOS:
+    return web.json_response({
+      'cities': {key: scenario[0] for key, scenario in PARKING_SCENARIOS.items()},
+      'auto_city': True,
+    })
+  if city == 'auto':
+    position = PARKING_SCENARIOS['Wugu'][2]
+    tdx_city = city_at(*position)
+    if tdx_city not in CITIES:
+      return web.json_response({'status': 'no_parking_city'})
+  elif city in PARKING_SCENARIOS:
+    _, tdx_city, position = PARKING_SCENARIOS[city]
+  else:
     return web.json_response({'status': 'invalid_city'}, status=400)
 
-  _, tdx_city, position = PARKING_SCENARIOS[city]
+  location = {'city': tdx_city, 'city_name': CITIES[tdx_city]}
   credentials = request.app['parking_credentials']
   if credentials:
     result = await asyncio.to_thread(request.app['parking_client'].lookup, tdx_city, credentials, *position,
                                      refresh_live=True)
     if result['status'] == 'ok':
       result['position'] = position
-    return web.json_response(result)
-  return web.json_response({'public_feed': {'city': tdx_city, 'position': position}})
+    return web.json_response({**result, **location})
+  return web.json_response({**location, 'public_feed': {'city': tdx_city, 'position': position}})
+
 
 async def preview_parking_page(request):
   mode = 'TDX 會員模式' if request.app['parking_credentials'] else 'TDX 訪客模式'
   page = (ROOT / 'pages/parking.html').read_text()
   page = page.replace('所在縣市', '測試地點')
-  page = page.replace('<main>', f'<main><p>固定測試地點 · {mode} · 路邊車位回報</p>', 1)
-  page = page.replace('<head>', '''<head>
-<script src="/preview/live-parking.js?v=2" defer></script>
-<script>
-if (!localStorage.getItem('dashy-parking-city')) {
-  localStorage.setItem('dashy-parking-city', 'Wugu');
-}
-</script>''', 1)
+  page = page.replace('<main>', f'<main><p>模擬 GPS 位於五股 · {mode} · 實際路邊車位回報</p>', 1)
+  page = page.replace('<head>', '<head><script src="/preview/live-parking.js?v=2" defer></script>', 1)
   return web.Response(text=page, content_type='text/html', headers={'Cache-Control': 'no-store'})
 
 
@@ -270,7 +278,6 @@ if __name__ == '__main__':
   credentials = (environ.get('DASHY_TDX_CLIENT_ID'), environ.get('DASHY_TDX_CLIENT_SECRET'))
   app['parking_credentials'] = credentials if all(credentials) else None
   if app['parking_credentials']:
-    from dragonpilot.dashy.parking import ParkingClient
     app['parking_client'] = ParkingClient()
   app.router.add_get('/', index)
   app.router.add_get('/api/init', init)

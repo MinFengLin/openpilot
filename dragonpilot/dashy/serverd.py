@@ -51,6 +51,7 @@ from openpilot.system.hardware import PC, HARDWARE
 from openpilot.system.ui.lib.multilang import multilang as base_multilang
 from dragonpilot.settings import SETTINGS, tr
 from dragonpilot.dashy.parking import CITIES, ParkingClient
+from dragonpilot.dashy.parking_city import city_at
 from dragonpilot.dashy.road_info import road_info_loop
 from dragonpilot.mapd import region_key, regions
 from dragonpilot.selfdrive.controls.lib.tdx import tdx_auth
@@ -920,18 +921,24 @@ async def _publisher_loop(app):
 async def parking_api(request):
     city = request.query.get('city')
     if city is None:
-        return web.json_response({'cities': CITIES})
-    if city not in CITIES:
+        return web.json_response({'cities': CITIES, 'auto_city': True})
+    if city != 'auto' and city not in CITIES:
         return web.json_response({'status': 'invalid_city'}, status=400)
 
     parking = request.app['parking']
     position = parking.position
     if position is None or time.monotonic() - position[2] > 5:
         return web.json_response({'status': 'no_gps'})
+    if city == 'auto':
+        city = await asyncio.to_thread(city_at, *position[:2])
+        if city not in CITIES:
+            return web.json_response({'status': 'no_parking_city'})
     credentials = tdx_auth.read_credentials(request.app['cache'].params)
     if credentials is None:
         return web.json_response({'status': 'no_credentials'})
     result = await asyncio.to_thread(parking.lookup, city, credentials, *position[:2])
+    result['city'] = city
+    result['city_name'] = CITIES[city]
     if result['status'] == 'ok':
         result['position'] = position[:2]
     return web.json_response(result)
